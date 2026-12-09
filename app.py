@@ -187,13 +187,13 @@ if view == "✨ Daily Brief":
                       model=model_name,
                       contents=prompt
                       )
-            return res.text
+                      return res.text
             except Exception:
-            continue
-    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
-    st.stop()
-    st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
-    st.session_state["sector_map"] = generate_with_fallback(client, prompt)
+                      continue
+             st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
+             st.stop()
+             st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
+             st.session_state["sector_map"] = generate_with_fallback(client, prompt)
 
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
