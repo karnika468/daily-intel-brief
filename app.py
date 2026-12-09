@@ -195,7 +195,7 @@ if view == "✨ Daily Brief":
             if not api_key:
                 st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
                 st.stop()
-        return genai.Client(api_key=api_key)
+          return genai.Client(api_key=api_key)
 
 def generate_with_fallback(client, prompt):
     for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
