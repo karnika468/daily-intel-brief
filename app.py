@@ -188,7 +188,7 @@ if view == "✨ Daily Brief":
                       contents=prompt
                       )
             return res.text
-                  except Exception:
+            except Exception:
             continue
     st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
     st.stop()
