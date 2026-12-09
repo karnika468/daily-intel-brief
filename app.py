@@ -81,6 +81,7 @@ FEEDS = {
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; DailyIntelBrief/1.0)"}
 
+
 def extract_article_text(entry_data):
     url = entry_data["link"]
     fallback = entry_data["summary"]
@@ -100,8 +101,9 @@ def extract_article_text(entry_data):
         "link": url,
         "region": entry_data["region"],
         "track": entry_data["track"],
-        "content": body
+        "content": body,
     }
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def gather_intelligence():
@@ -123,7 +125,9 @@ def gather_intelligence():
                                 "link": link,
                                 "region": region,
                                 "track": track,
-                                "summary": BeautifulSoup(entry.get("summary", ""), "html.parser").get_text(" ", strip=True)[:500]
+                                "summary": BeautifulSoup(
+                                    entry.get("summary", ""), "html.parser"
+                                ).get_text(" ", strip=True)[:500],
                             })
                 except Exception:
                     continue
@@ -132,24 +136,32 @@ def gather_intelligence():
         enriched = list(executor.map(extract_article_text, raw_entries[:28]))
     return enriched
 
+
 def get_gemini_client():
     api_key = st.secrets.get("GEMINI_API_KEY")
     if not api_key:
         st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
         st.stop()
     return genai.Client(api_key=api_key)
+
+
 def generate_with_fallback(client, prompt):
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
+    last_error = None
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
         try:
             res = client.models.generate_content(
                 model=model_name,
-                contents=prompt
+                contents=prompt,
             )
-            return res.text
-        except Exception:
+            if res.text:
+                return res.text
+        except Exception as exc:
+            last_error = exc
             continue
-    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
+    st.error(f"Gemini generation failed: {last_error}")
     st.stop()
+
+
 st.title("📡 Daily Intel Brief")
 st.caption(f"{datetime.now().strftime('%A, %d %b %Y')} • ECE, Policy & Systems View")
 
@@ -160,11 +172,12 @@ view = st.pills(
     "Navigate",
     ["✨ Daily Brief", "🔗 Cross-Sector Map", "📰 Regional Feed"],
     default="✨ Daily Brief",
-    label_visibility="collapsed"
+    label_visibility="collapsed",
 )
 
 st.divider()
 
+# --- TOP-LEVEL VIEW 1: DAILY BRIEF ---
 if view == "✨ Daily Brief":
     st.subheader("Coherent Daily Synthesis")
     st.caption("Full-article explanations—no headline spam.")
@@ -190,34 +203,18 @@ if view == "✨ Daily Brief":
         Articles:
         {corpus}
         """
-        def get_gemini_client():
-            api_key = st.secrets.get("GEMINI_API_KEY")
-            if not api_key:
-                st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
-                st.stop()
-            return genai.Client(api_key=api_key)
-            
-def generate_with_fallback(client, prompt):
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
-        try:
-            res = client.models.generate_content(
-                model=model_name,
-                contents=prompt
-            )
-            return res.text
-        except Exception:
-            continue
-    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
-    st.stop()
-    with st.spinner("Synthesizing articles..."):
-       st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
+        with st.spinner("Synthesizing articles..."):
+            st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
+
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
-    elif view == "🔗 Cross-Sector Map":
-        st.subheader("Cross-Sector Connection Map")
-        st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
     else:
         st.info("Tap **Generate Today's Full Brief** above to synthesize today's articles into a cohesive narrative.")
+
+# --- TOP-LEVEL VIEW 2: CROSS-SECTOR MAP ---
+elif view == "🔗 Cross-Sector Map":
+    st.subheader("Cross-Sector Connection Map")
+    st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
 
     if st.button("Map Today's Connections", type="primary", use_container_width=True):
         client = get_gemini_client()
@@ -241,29 +238,31 @@ def generate_with_fallback(client, prompt):
 
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
-    elif view == "📰 Regional Feed":
-       region_filter = st.pills(
+    else:
+        st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
+
+# --- TOP-LEVEL VIEW 3: REGIONAL FEED ---
+elif view == "📰 Regional Feed":
+    region_filter = st.pills(
         "Region",
         ["All", "World", "USA", "India", "Tamil Nadu"],
-        default="All"
-        )
-       track_filter = st.pills(
+        default="All",
+    )
+    track_filter = st.pills(
         "Track",
         ["All", "Semiconductors & Tech", "Politics & Policy", "General & Major Events"],
-        default="All"
-        )
+        default="All",
+    )
 
-       filtered = [
+    filtered = [
         a for a in articles
         if (region_filter == "All" or a["region"] == region_filter)
         and (track_filter == "All" or a["track"] == track_filter)
-        ]
+    ]
 
-       st.caption(f"Showing {len(filtered)} extracted stories")
-       for item in filtered:
-         with st.expander(f"[{item['region']}] {item['title']}"):
+    st.caption(f"Showing {len(filtered)} extracted stories")
+    for item in filtered:
+        with st.expander(f"[{item['region']}] {item['title']}"):
             st.caption(f"Category: {item['track']}")
             st.write(item["content"][:750] + ("..." if len(item["content"]) > 750 else ""))
             st.markdown(f"[Read original source]({item['link']})")
-    else:
-        st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
