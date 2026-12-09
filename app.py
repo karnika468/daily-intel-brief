@@ -138,7 +138,18 @@ def get_gemini_client():
         st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
         st.stop()
     return genai.Client(api_key=api_key)
-
+def generate_with_fallback(client, prompt):
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=prompt
+            )
+            return res.text
+        except Exception:
+            continue
+    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
+    st.stop()
 st.title("📡 Daily Intel Brief")
 st.caption(f"{datetime.now().strftime('%A, %d %b %Y')} • ECE, Policy & Systems View")
 
@@ -180,21 +191,8 @@ if view == "✨ Daily Brief":
         {corpus}
         """
         with st.spinner("Synthesizing articles..."):
-           def generate_with_fallback(client, prompt):
-              for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
-                  try:
-                      res = client.models.generate_content(
-                      model=model_name,
-                      contents=prompt
-                      )
-                      return res.text
-                   except Exception:
-                      continue
-             st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
-             st.stop()
-             st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
-             st.session_state["sector_map"] = generate_with_fallback(client, prompt)
-
+        with st.spinner("Synthesizing articles..."):
+    st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
     else:
@@ -222,11 +220,7 @@ elif view == "🔗 Cross-Sector Map":
         {corpus}
         """
         with st.spinner("Mapping system interconnections..."):
-            res = client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=prompt
-            )
-            st.session_state["sector_map"] = res.text
+        st.session_state["sector_map"] = generate_with_fallback(client, prompt)
 
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
