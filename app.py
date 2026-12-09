@@ -30,111 +30,126 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-FEEDS = {
-    "Semiconductors & Tech": {
-        "World": [
-            "https://semiwiki.com/feed/",
-            "https://www.eetasia.com/feed/",
-            "https://techcrunch.com/feed/",
-        ],
-        "USA": [
-            "https://semiwiki.com/feed/",
-            "https://www.theverge.com/rss/index.xml",
-        ],
-        "India": [
-            "https://www.thehindu.com/sci-tech/technology/feeder/default.rss",
-            "https://www.eetasia.com/feed/",
-        ],
-        "Tamil Nadu": [
-            "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
-        ],
-    },
-    "Politics & Policy": {
-        "World": [
-            "https://www.thehindu.com/news/international/feeder/default.rss",
-            "http://feeds.bbci.co.uk/news/world/rss.xml",
-        ],
-        "USA": [
-            "http://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
-        ],
-        "India": [
-            "https://www.thehindu.com/news/national/feeder/default.rss",
-        ],
-        "Tamil Nadu": [
-            "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
-        ],
-    },
-    "General & Major Events": {
-        "World": [
-            "http://feeds.bbci.co.uk/news/rss.xml",
-        ],
-        "USA": [
-            "http://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
-        ],
-        "India": [
-            "https://www.thehindu.com/feeder/default.rss",
-        ],
-        "Tamil Nadu": [
-            "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
-        ],
-    },
+REGION_FEEDS = {
+    "World": [
+        "https://semiwiki.com/feed/",
+        "https://www.eetasia.com/feed/",
+        "https://www.thehindu.com/news/international/feeder/default.rss",
+        "http://feeds.bbci.co.uk/news/world/rss.xml",
+    ],
+    "USA": [
+        "https://semiwiki.com/feed/",
+        "http://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
+        "https://techcrunch.com/feed/",
+    ],
+    "India": [
+        "https://www.thehindu.com/sci-tech/technology/feeder/default.rss",
+        "https://www.thehindu.com/news/national/feeder/default.rss",
+        "https://www.thehindu.com/feeder/default.rss",
+    ],
+    "Tamil Nadu": [
+        "https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss",
+    ],
+}
+
+SEMI_TECH_TERMS = {
+    "semiconductor", "chip", "chips", "wafer", "foundry", "fab", "eda",
+    "tsmc", "intel", "amd", "nvidia", "qualcomm", "asml", "arm", "risc-v",
+    "silicon", "transistor", "packaging", "osat", "post-silicon", "vlsi",
+    "asic", "fpga", "microcontroller", "stm32", "esp32", "electronics",
+    "hardware", "artificial intelligence", " ai ", "data center", "data centre",
+    "5g", "telecom", "isro", "satellite", "ev ", "battery", "manufacturing"
+}
+
+POLITICS_TERMS = {
+    "government", "govt", "minister", "ministry", "parliament", "congress",
+    "senate", "white house", "president", "prime minister", "cm ",
+    "chief minister", "election", "elections", "ballot", "bill", "law",
+    "legislation", "policy", "sanction", "sanctions", "tariff", "tariffs",
+    "geopolitics", "diplomacy", "treaty", "assembly", "governor", "cabinet",
+    "protest", "party", "bjp", "dmk", "aiadmk", "supreme court", "high court",
+    "ruling", "verdict", "judiciary"
 }
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; DailyIntelBrief/1.0)"}
 
 
-def extract_article_text(entry_data):
+def classify_story(title, summary, body=""):
+    text = f" {title.lower()} {summary.lower()} {body[:500].lower()} "
+    semi_score = sum(1 for term in SEMI_TECH_TERMS if term in text)
+    pol_score = sum(1 for term in POLITICS_TERMS if term in text)
+
+    if semi_score > pol_score and semi_score >= 1:
+        return "Semiconductors & Tech"
+    if pol_score > semi_score and pol_score >= 1:
+        return "Politics & Policy"
+    if semi_score >= 1 and semi_score == pol_score:
+        return "Semiconductors & Tech"
+    return "General & Major Events"
+
+
+def extract_and_classify(entry_data):
     url = entry_data["link"]
     fallback = entry_data["summary"]
+    body = fallback
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=3.5)
+        resp = requests.get(url, headers=HEADERS, timeout=3.0)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
             tag.decompose()
         paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
         cleaned = " ".join(p for p in paragraphs if len(p) > 40)
-        body = cleaned[:850] if cleaned else fallback
+        if cleaned:
+            body = cleaned[:700]
     except Exception:
         body = fallback
+
+    track = classify_story(entry_data["title"], entry_data["summary"], body)
     return {
         "title": entry_data["title"],
         "link": url,
         "region": entry_data["region"],
-        "track": entry_data["track"],
+        "track": track,
         "content": body,
     }
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def gather_intelligence():
-    raw_entries = []
+    candidates = []
     seen_links = set()
+    bucket_counts = {}
 
-    for track, regions in FEEDS.items():
-        for region, urls in regions.items():
-            limit = 3 if track == "Semiconductors & Tech" else 2
-            for url in urls:
-                try:
-                    feed = feedparser.parse(url)
-                    for entry in feed.entries[:limit]:
-                        link = entry.get("link", "")
-                        if link and link not in seen_links:
-                            seen_links.add(link)
-                            raw_entries.append({
-                                "title": entry.get("title", "Untitled"),
-                                "link": link,
-                                "region": region,
-                                "track": track,
-                                "summary": BeautifulSoup(
-                                    entry.get("summary", ""), "html.parser"
-                                ).get_text(" ", strip=True)[:350],
-                            })
-                except Exception:
-                    continue
+    for region, urls in REGION_FEEDS.items():
+        for url in urls:
+            try:
+                feed = feedparser.parse(url)
+                for entry in feed.entries[:6]:
+                    link = entry.get("link", "")
+                    if not link or link in seen_links:
+                        continue
+                    title = entry.get("title", "Untitled")
+                    summary = BeautifulSoup(
+                        entry.get("summary", ""), "html.parser"
+                    ).get_text(" ", strip=True)[:300]
+                    tentative_track = classify_story(title, summary)
+                    key = (region, tentative_track)
+                    if bucket_counts.get(key, 0) >= 2:
+                        continue
+                    seen_links.add(link)
+                    bucket_counts[key] = bucket_counts.get(key, 0) + 1
+                    candidates.append({
+                        "title": title,
+                        "link": link,
+                        "region": region,
+                        "summary": summary,
+                    })
+            except Exception:
+                continue
 
     with ThreadPoolExecutor(max_workers=10) as executor:
-        enriched = list(executor.map(extract_article_text, raw_entries[:18]))
+        enriched = list(executor.map(extract_and_classify, candidates[:28]))
     return enriched
 
 
@@ -175,7 +190,7 @@ view = st.pills(
     ["✨ Daily Brief", "🔗 Cross-Sector Map", "📰 Regional Feed"],
     default="✨ Daily Brief",
     label_visibility="collapsed",
-)
+) or "✨ Daily Brief"
 
 st.divider()
 
@@ -218,7 +233,7 @@ elif view == "🔗 Cross-Sector Map":
     if st.button("Map Today's Connections", type="primary", use_container_width=True):
         client = get_gemini_client()
         corpus = "\n\n".join([
-            f"[{a['track']} | {a['region']}] {a['title']}\n{a['content'][:550]}"
+            f"[{a['track']} | {a['region']}] {a['title']}\n{a['content'][:500]}"
             for a in articles
         ])
 
@@ -242,12 +257,13 @@ elif view == "📰 Regional Feed":
         "Region",
         ["All", "World", "USA", "India", "Tamil Nadu"],
         default="All",
-    )
+    ) or "All"
+
     track_filter = st.pills(
         "Track",
         ["All", "Semiconductors & Tech", "Politics & Policy", "General & Major Events"],
         default="All",
-    )
+    ) or "All"
 
     filtered = [
         a for a in articles
@@ -256,8 +272,9 @@ elif view == "📰 Regional Feed":
     ]
 
     st.caption(f"Showing {len(filtered)} extracted stories")
+    if not filtered:
+        st.info(f"No {track_filter} stories found for {region_filter} in this batch. Switch Track to All to see all stories for {region_filter}.")
     for item in filtered:
-        with st.expander(f"[{item['region']}] {item['title']}"):
-            st.caption(f"Category: {item['track']}")
-            st.write(item["content"][:750] + ("..." if len(item["content"]) > 750 else ""))
+        with st.expander(f"[{item['region']} • {item['track']}] {item['title']}"):
+            st.write(item["content"] + ("..." if len(item["content"]) >= 700 else ""))
             st.markdown(f"[Read original source]({item['link']})")
