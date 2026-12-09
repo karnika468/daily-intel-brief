@@ -181,8 +181,8 @@ if view == "✨ Daily Brief":
         """
         with st.spinner("Synthesizing articles..."):
             res = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt
+               model="gemini-3.8-flash",
+                     contents=prompt
             )
             st.session_state["daily_brief"] = res.text
 
@@ -214,7 +214,7 @@ elif view == "🔗 Cross-Sector Map":
         """
         with st.spinner("Mapping system interconnections..."):
             res = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3.8-flash",
                 contents=prompt
             )
             st.session_state["sector_map"] = res.text
