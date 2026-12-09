@@ -243,8 +243,7 @@ def generate_with_fallback(client, prompt):
         st.markdown(st.session_state["sector_map"])
     else:
         st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
-
-elif view == "📰 Regional Feed":
+    elif view == "📰 Regional Feed":
     region_filter = st.pills(
         "Region",
         ["All", "World", "USA", "India", "Tamil Nadu"],
