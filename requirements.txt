@@ -2,3 +2,4 @@ streamlit
 feedparser
 trafilatura
 google-genai
+beautifulsoup4
