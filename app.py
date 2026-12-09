@@ -180,11 +180,20 @@ if view == "✨ Daily Brief":
         {corpus}
         """
         with st.spinner("Synthesizing articles..."):
-            res = client.models.generate_content(
-               model="gemini-3.8-flash",
-                     contents=prompt
-            )
-            st.session_state["daily_brief"] = res.text
+           def generate_with_fallback(client, prompt):
+              for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
+                  try:
+                      res = client.models.generate_content(
+                      model=model_name,
+                      contents=prompt
+                      )
+            return res.text
+                  except Exception:
+            continue
+    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
+    st.stop()
+    st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
+    st.session_state["sector_map"] = generate_with_fallback(client, prompt)
 
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
