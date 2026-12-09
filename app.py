@@ -213,12 +213,11 @@ def generate_with_fallback(client, prompt):
        st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
+    elif view == "🔗 Cross-Sector Map":
+        st.subheader("Cross-Sector Connection Map")
+        st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
     else:
         st.info("Tap **Generate Today's Full Brief** above to synthesize today's articles into a cohesive narrative.")
-
-elif view == "🔗 Cross-Sector Map":
-    st.subheader("Cross-Sector Connection Map")
-    st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
 
     if st.button("Map Today's Connections", type="primary", use_container_width=True):
         client = get_gemini_client()
