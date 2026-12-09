@@ -241,8 +241,6 @@ def generate_with_fallback(client, prompt):
 
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
-    else:
-        st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
     elif view == "📰 Regional Feed":
     region_filter = st.pills(
         "Region",
@@ -267,3 +265,5 @@ def generate_with_fallback(client, prompt):
             st.caption(f"Category: {item['track']}")
             st.write(item["content"][:750] + ("..." if len(item["content"]) > 750 else ""))
             st.markdown(f"[Read original source]({item['link']})")
+    else:
+        st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
