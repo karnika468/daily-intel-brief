@@ -190,6 +190,25 @@ if view == "✨ Daily Brief":
         Articles:
         {corpus}
         """
+        def get_gemini_client():
+    api_key = st.secrets.get("GEMINI_API_KEY")
+    if not api_key:
+        st.error("Missing GEMINI_API_KEY in Streamlit Secrets.")
+        st.stop()
+    return genai.Client(api_key=api_key)
+
+def generate_with_fallback(client, prompt):
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=prompt
+            )
+            return res.text
+        except Exception:
+            continue
+    st.warning("Gemini servers are temporarily busy. Please tap the button again in a moment.")
+    st.stop()
     with st.spinner("Synthesizing articles..."):
        st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
     if "daily_brief" in st.session_state:
