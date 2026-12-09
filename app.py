@@ -190,8 +190,8 @@ if view == "✨ Daily Brief":
         Articles:
         {corpus}
         """
-        with st.spinner("Synthesizing articles..."):
-        with st.spinner("Synthesizing articles..."):
+    with st.spinner("Synthesizing articles..."):
+    with st.spinner("Synthesizing articles..."):
     st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
