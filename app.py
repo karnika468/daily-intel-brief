@@ -3,6 +3,7 @@ import feedparser
 import requests
 from bs4 import BeautifulSoup
 from google import genai
+from google.genai import types
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 
@@ -86,14 +87,14 @@ def extract_article_text(entry_data):
     url = entry_data["link"]
     fallback = entry_data["summary"]
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=6)
+        resp = requests.get(url, headers=HEADERS, timeout=3.5)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.text, "html.parser")
         for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
             tag.decompose()
         paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
         cleaned = " ".join(p for p in paragraphs if len(p) > 40)
-        body = cleaned[:1800] if cleaned else fallback
+        body = cleaned[:850] if cleaned else fallback
     except Exception:
         body = fallback
     return {
@@ -112,7 +113,7 @@ def gather_intelligence():
 
     for track, regions in FEEDS.items():
         for region, urls in regions.items():
-            limit = 4 if track == "Semiconductors & Tech" else 3
+            limit = 3 if track == "Semiconductors & Tech" else 2
             for url in urls:
                 try:
                     feed = feedparser.parse(url)
@@ -127,13 +128,13 @@ def gather_intelligence():
                                 "track": track,
                                 "summary": BeautifulSoup(
                                     entry.get("summary", ""), "html.parser"
-                                ).get_text(" ", strip=True)[:500],
+                                ).get_text(" ", strip=True)[:350],
                             })
                 except Exception:
                     continue
 
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        enriched = list(executor.map(extract_article_text, raw_entries[:28]))
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        enriched = list(executor.map(extract_article_text, raw_entries[:18]))
     return enriched
 
 
@@ -145,21 +146,22 @@ def get_gemini_client():
     return genai.Client(api_key=api_key)
 
 
-def generate_with_fallback(client, prompt):
-    last_error = None
-    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
-        try:
-            res = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-            )
-            if res.text:
-                return res.text
-        except Exception as exc:
-            last_error = exc
-            continue
-    st.error(f"Gemini generation failed: {last_error}")
-    st.stop()
+def synthesize_fast(client, prompt):
+    try:
+        res = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                thinking_config=types.ThinkingConfig(
+                    thinking_level=types.ThinkingLevel.MINIMAL
+                )
+            ),
+        )
+        if res.text:
+            return res.text
+    except Exception as exc:
+        st.error(f"Gemini generation failed: {exc}")
+        st.stop()
 
 
 st.title("📡 Daily Intel Brief")
@@ -177,7 +179,6 @@ view = st.pills(
 
 st.divider()
 
-# --- TOP-LEVEL VIEW 1: DAILY BRIEF ---
 if view == "✨ Daily Brief":
     st.subheader("Coherent Daily Synthesis")
     st.caption("Full-article explanations—no headline spam.")
@@ -185,33 +186,31 @@ if view == "✨ Daily Brief":
     if st.button("Generate Today's Full Brief", type="primary", use_container_width=True):
         client = get_gemini_client()
         corpus = "\n\n".join([
-            f"[{a['track']} | {a['region']}] {a['title']}\nContent: {a['content']}"
+            f"[{a['track']} | {a['region']}] {a['title']}\n{a['content']}"
             for a in articles
         ])
 
         prompt = f"""
-        You are an analytical intelligence briefer writing for an Electronics & Communication Engineering (ECE) student in Tamil Nadu, India.
-        Based ONLY on the article texts below, write a clear, coherent narrative explanation of what actually happened today.
-        Do NOT list raw headlines. Explain the cause, event, and real-world consequence in plain, well-structured paragraphs.
+        Write a concise, coherent narrative brief for an ECE student in Tamil Nadu based ONLY on these articles.
+        Do NOT list raw headlines. Explain what happened, why, and its impact in clear paragraphs.
 
-        Organize strictly into these 4 sections:
-        1. **Semiconductors, Silicon & Core Tech (Priority):** Fab expansions, chip architecture, EDA, supply chain shifts, and major tech moves.
-        2. **Politics & Geopolitics (World, USA, India, Tamil Nadu):** Key policy decisions, trade rules, and governance shifts across all 4 regions.
-        3. **General & Major Civic Events:** Notable deaths, major public incidents, landmark rulings, or significant cultural/civic developments (skip trivial gossip).
-        4. **One-Minute Executive Takeaway:** 3 sentences tying today's biggest shift together.
+        Use these 4 sections:
+        1. **Semiconductors, Silicon & Core Tech (Priority):** Fabs, chips, EDA, hardware supply chains, and major tech moves.
+        2. **Politics & Geopolitics (World, USA, India, Tamil Nadu):** Policy, trade, and governance shifts.
+        3. **General & Major Civic Events:** Notable deaths, major public incidents, landmark rulings, or major civic/cultural news (skip gossip).
+        4. **One-Minute Executive Takeaway:** 3 sentences tying the main shift together.
 
         Articles:
         {corpus}
         """
-        with st.spinner("Synthesizing articles..."):
-            st.session_state["daily_brief"] = generate_with_fallback(client, prompt)
+        with st.spinner("Synthesizing with Gemini 3.5 Flash-Lite..."):
+            st.session_state["daily_brief"] = synthesize_fast(client, prompt)
 
     if "daily_brief" in st.session_state:
         st.markdown(st.session_state["daily_brief"])
     else:
-        st.info("Tap **Generate Today's Full Brief** above to synthesize today's articles into a cohesive narrative.")
+        st.info("Tap **Generate Today's Full Brief** above to synthesize today's articles.")
 
-# --- TOP-LEVEL VIEW 2: CROSS-SECTOR MAP ---
 elif view == "🔗 Cross-Sector Map":
     st.subheader("Cross-Sector Connection Map")
     st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
@@ -219,29 +218,25 @@ elif view == "🔗 Cross-Sector Map":
     if st.button("Map Today's Connections", type="primary", use_container_width=True):
         client = get_gemini_client()
         corpus = "\n\n".join([
-            f"[{a['track']} | {a['region']}] {a['title']}\nContent: {a['content'][:900]}"
+            f"[{a['track']} | {a['region']}] {a['title']}\n{a['content'][:550]}"
             for a in articles
         ])
 
         prompt = f"""
-        Analyze today's news articles and map out the hidden and direct causal connections between:
-        **Finance ↔ Politics ↔ Technology (especially Semiconductors) ↔ Fashion/Consumer Culture**.
-
-        Explain 3 to 4 concrete chain reactions visible in today's news (for example: how a political tariff or subsidy shifts semiconductor supply chains, moves capital/finance markets, and alters consumer hardware, wearables, luxury manufacturing, or retail/fashion demand).
-        If a direct link to fashion/retail isn't explicit in today's batch, trace the downstream consumer/material/supply-chain impact logically without inventing fake news.
+        Trace 3 concrete causal chains connecting **Finance ↔ Politics ↔ Technology (especially Semiconductors) ↔ Fashion/Consumer Culture** from today's articles.
+        Explain downstream supply-chain, market, hardware, or consumer/fashion effects logically without inventing facts.
 
         Articles:
         {corpus}
         """
-        with st.spinner("Mapping system interconnections..."):
-            st.session_state["sector_map"] = generate_with_fallback(client, prompt)
+        with st.spinner("Mapping connections with Gemini 3.5 Flash-Lite..."):
+            st.session_state["sector_map"] = synthesize_fast(client, prompt)
 
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
     else:
-        st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
+        st.info("Tap **Map Today's Connections** to see cross-sector links.")
 
-# --- TOP-LEVEL VIEW 3: REGIONAL FEED ---
 elif view == "📰 Regional Feed":
     region_filter = st.pills(
         "Region",
