@@ -1,6 +1,7 @@
 import streamlit as st
 import feedparser
-import trafilatura
+import requests
+from bs4 import BeautifulSoup
 from google import genai
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Mobile-friendly CSS: clean margins, readable typography, zero horizontal overflow
 st.markdown("""
     <style>
         .block-container {
@@ -29,7 +29,6 @@ st.markdown("""
     </style>
 """, unsafe_allow_html=True)
 
-# Verified RSS Feeds across 4 Regions & 3 Tracks (Heavy Semiconductor Weight)
 FEEDS = {
     "Semiconductors & Tech": {
         "World": [
@@ -80,19 +79,24 @@ FEEDS = {
     },
 }
 
-def extract_full_article(entry_data):
-    """Fetches full article body text so Gemini synthesizes real context, not just titles."""
+HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; DailyIntelBrief/1.0)"}
+
+def extract_article_text(entry_data):
     url = entry_data["link"]
-    title = entry_data["title"]
     fallback = entry_data["summary"]
     try:
-        downloaded = trafilatura.fetch_url(url)
-        text = trafilatura.extract(downloaded, include_comments=False, include_tables=False)
-        body = text[:1800] if text else fallback
+        resp = requests.get(url, headers=HEADERS, timeout=6)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+            tag.decompose()
+        paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+        cleaned = " ".join(p for p in paragraphs if len(p) > 40)
+        body = cleaned[:1800] if cleaned else fallback
     except Exception:
         body = fallback
     return {
-        "title": title,
+        "title": entry_data["title"],
         "link": url,
         "region": entry_data["region"],
         "track": entry_data["track"],
@@ -106,24 +110,26 @@ def gather_intelligence():
 
     for track, regions in FEEDS.items():
         for region, urls in regions.items():
-            # Give Semiconductors & Tech slightly higher article quota
             limit = 4 if track == "Semiconductors & Tech" else 3
             for url in urls:
-                feed = feedparser.parse(url)
-                for entry in feed.entries[:limit]:
-                    if entry.link not in seen_links:
-                        seen_links.add(entry.link)
-                        raw_entries.append({
-                            "title": entry.title,
-                            "link": entry.link,
-                            "region": region,
-                            "track": track,
-                            "summary": entry.get("summary", "")[:500]
-                        })
+                try:
+                    feed = feedparser.parse(url)
+                    for entry in feed.entries[:limit]:
+                        link = entry.get("link", "")
+                        if link and link not in seen_links:
+                            seen_links.add(link)
+                            raw_entries.append({
+                                "title": entry.get("title", "Untitled"),
+                                "link": link,
+                                "region": region,
+                                "track": track,
+                                "summary": BeautifulSoup(entry.get("summary", ""), "html.parser").get_text(" ", strip=True)[:500]
+                            })
+                except Exception:
+                    continue
 
-    # Extract full article text in parallel for speed on mobile
     with ThreadPoolExecutor(max_workers=8) as executor:
-        enriched = list(executor.map(extract_full_article, raw_entries[:28]))
+        enriched = list(executor.map(extract_article_text, raw_entries[:28]))
     return enriched
 
 def get_gemini_client():
@@ -133,14 +139,12 @@ def get_gemini_client():
         st.stop()
     return genai.Client(api_key=api_key)
 
-# --- HEADER ---
 st.title("📡 Daily Intel Brief")
 st.caption(f"{datetime.now().strftime('%A, %d %b %Y')} • ECE, Policy & Systems View")
 
-with st.spinner("Reading full articles across World, USA, India & Tamil Nadu..."):
+with st.spinner("Reading articles across World, USA, India & Tamil Nadu..."):
     articles = gather_intelligence()
 
-# Mobile Thumb Navigation
 view = st.pills(
     "Navigate",
     ["✨ Daily Brief", "🔗 Cross-Sector Map", "📰 Regional Feed"],
@@ -150,7 +154,6 @@ view = st.pills(
 
 st.divider()
 
-# --- VIEW 1: COHERENT NARRATIVE DAILY BRIEF ---
 if view == "✨ Daily Brief":
     st.subheader("Coherent Daily Synthesis")
     st.caption("Full-article explanations—no headline spam.")
@@ -164,7 +167,7 @@ if view == "✨ Daily Brief":
 
         prompt = f"""
         You are an analytical intelligence briefer writing for an Electronics & Communication Engineering (ECE) student in Tamil Nadu, India.
-        Based ONLY on the full article texts below, write a clear, coherent narrative explanation of what actually happened today. 
+        Based ONLY on the article texts below, write a clear, coherent narrative explanation of what actually happened today.
         Do NOT list raw headlines. Explain the cause, event, and real-world consequence in plain, well-structured paragraphs.
 
         Organize strictly into these 4 sections:
@@ -176,7 +179,7 @@ if view == "✨ Daily Brief":
         Articles:
         {corpus}
         """
-        with st.spinner("Synthesizing full articles..."):
+        with st.spinner("Synthesizing articles..."):
             res = client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=prompt
@@ -188,7 +191,6 @@ if view == "✨ Daily Brief":
     else:
         st.info("Tap **Generate Today's Full Brief** above to synthesize today's articles into a cohesive narrative.")
 
-# --- VIEW 2: FINANCE <-> POLITICS <-> TECH <-> FASHION MAPPER ---
 elif view == "🔗 Cross-Sector Map":
     st.subheader("Cross-Sector Connection Map")
     st.caption("Tracing ripple effects across Finance, Politics, Tech & Fashion.")
@@ -204,7 +206,7 @@ elif view == "🔗 Cross-Sector Map":
         Analyze today's news articles and map out the hidden and direct causal connections between:
         **Finance ↔ Politics ↔ Technology (especially Semiconductors) ↔ Fashion/Consumer Culture**.
 
-        Explain 3 to 4 concrete chain reactions visible in today's news (for example: how a political tariff or subsidy shifts semiconductor supply chains, moves capital/finance markets, and alters consumer hardware, wearables, luxury manufacturing, or retail/fashion demand). 
+        Explain 3 to 4 concrete chain reactions visible in today's news (for example: how a political tariff or subsidy shifts semiconductor supply chains, moves capital/finance markets, and alters consumer hardware, wearables, luxury manufacturing, or retail/fashion demand).
         If a direct link to fashion/retail isn't explicit in today's batch, trace the downstream consumer/material/supply-chain impact logically without inventing fake news.
 
         Articles:
@@ -222,7 +224,6 @@ elif view == "🔗 Cross-Sector Map":
     else:
         st.info("Tap **Map Today's Connections** to see how today's policy, chip, and market moves intersect.")
 
-# --- VIEW 3: REGIONAL & TRACK EXPLORER ---
 elif view == "📰 Regional Feed":
     region_filter = st.pills(
         "Region",
