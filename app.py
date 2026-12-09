@@ -219,7 +219,7 @@ elif view == "🔗 Cross-Sector Map":
         {corpus}
         """
         with st.spinner("Mapping system interconnections..."):
-        st.session_state["sector_map"] = generate_with_fallback(client, prompt)
+            st.session_state["sector_map"] = generate_with_fallback(client, prompt)
 
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
