@@ -242,26 +242,26 @@ def generate_with_fallback(client, prompt):
     if "sector_map" in st.session_state:
         st.markdown(st.session_state["sector_map"])
     elif view == "📰 Regional Feed":
-    region_filter = st.pills(
+       region_filter = st.pills(
         "Region",
         ["All", "World", "USA", "India", "Tamil Nadu"],
         default="All"
-    )
-    track_filter = st.pills(
+        )
+       track_filter = st.pills(
         "Track",
         ["All", "Semiconductors & Tech", "Politics & Policy", "General & Major Events"],
         default="All"
-    )
+        )
 
-    filtered = [
+       filtered = [
         a for a in articles
         if (region_filter == "All" or a["region"] == region_filter)
         and (track_filter == "All" or a["track"] == track_filter)
-    ]
+        ]
 
-    st.caption(f"Showing {len(filtered)} extracted stories")
-    for item in filtered:
-        with st.expander(f"[{item['region']}] {item['title']}"):
+       st.caption(f"Showing {len(filtered)} extracted stories")
+       for item in filtered:
+         with st.expander(f"[{item['region']}] {item['title']}"):
             st.caption(f"Category: {item['track']}")
             st.write(item["content"][:750] + ("..." if len(item["content"]) > 750 else ""))
             st.markdown(f"[Read original source]({item['link']})")
