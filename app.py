@@ -1,12 +1,11 @@
 import json
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from urllib.parse import quote
 
 import feedparser
-import requests
 import streamlit as st
 from bs4 import BeautifulSoup
 from google import genai
@@ -61,7 +60,7 @@ SOURCES = [
     {"url": "https://feeds.npr.org/1001/rss.xml", "region": "USA", "default_track": "Politics & Policy", "primary": False, "lang": "en", "outlet": "NPR National"},
     {"url": "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml", "region": "USA", "default_track": "Politics & Policy", "primary": False, "lang": "en", "outlet": "BBC US & Canada"},
     {"url": "https://www.theguardian.com/us-news/rss", "region": "USA", "default_track": "General & Major Events", "primary": False, "lang": "en", "outlet": "The Guardian US"},
-    {"url": "https://news.google.com/rss/search?q=when:24h+(site:reuters.com+OR+site:ft.com+OR+site:bloomberg.com)+(semiconductor+OR+tariff+OR+economy)&hl=en-US&gl=US&ceid=US:en", "region": "USA", "default_track": "Politics & Policy", "primary": False, "lang": "en", "outlet": "Executive Wires (Reuters/FT/BBG)"},
+    {"url": "https://news.google.com/rss/search?q=when:48h+(US+economy+OR+tariffs+OR+semiconductors+OR+White+House)&hl=en-US&gl=US&ceid=US:en", "region": "USA", "default_track": "Politics & Policy", "primary": False, "lang": "en", "outlet": "US Policy & Markets Wire"},
 
     # 4. India & Primary Government Releases
     {"url": "https://www.thehindu.com/news/national/feeder/default.rss", "region": "India", "default_track": "Politics & Policy", "primary": False, "lang": "en", "outlet": "The Hindu National"},
@@ -122,7 +121,14 @@ STOPWORDS = {
 }
 
 MEMORY_FILE = "intel_memory.json"
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; DailyIntelTerminal/2.0)"}
+
+# Multi-model free-tier chain (avoids relying on a single model endpoint)
+MODEL_CHAIN = [
+    ("gemini-3.5-flash-lite", types.ThinkingLevel.MINIMAL),
+    ("gemini-3.1-flash-lite", None),
+    ("gemini-3.8-flash", types.ThinkingLevel.LOW),
+    ("gemini-4-hydrogen", types.ThinkingLevel.LOW),
+]
 
 
 def tokenize_title(title):
@@ -161,7 +167,7 @@ def cluster_articles(articles):
         if tokens:
             for cl in clusters:
                 union = tokens | cl["tokens"]
-                if union and (len(tokens & cl["tokens"]) / len(union)) >= 0.42:
+                if union and (len(tokens & cl["tokens"]) / len(union)) >= 0.48:
                     matched_cluster = cl
                     break
         if matched_cluster:
@@ -188,6 +194,20 @@ def cluster_articles(articles):
         cl["id"] = idx
         del cl["tokens"]
     return clusters
+
+
+def select_synthesis_slice(clusters, max_per_region=8, max_total=32):
+    """Balanced slice for Gemini prompts while keeping all clusters in Regional Feed."""
+    region_counts = {"World": 0, "USA": 0, "India": 0, "Tamil Nadu": 0}
+    chosen = []
+    for cl in clusters:
+        reg = cl["region"]
+        if region_counts.get(reg, 0) < max_per_region:
+            chosen.append(cl)
+            region_counts[reg] = region_counts.get(reg, 0) + 1
+        if len(chosen) >= max_total:
+            break
+    return chosen
 
 
 def load_yesterday_memory():
@@ -234,7 +254,7 @@ def fetch_single_feed(src):
     items = []
     try:
         feed = feedparser.parse(src["url"])
-        for entry in feed.entries[:3]:
+        for entry in feed.entries[:4]:
             link = entry.get("link", "")
             title = entry.get("title", "").strip()
             if not link or not title:
@@ -266,30 +286,25 @@ def gather_daily_clusters():
     flat = [item for sublist in results for item in sublist]
     clustered = cluster_articles(flat)
 
-    # Balanced selection across tracks so every pillar is represented
-    quotas = {
-        "Semiconductors & Tech": 10,
-        "Politics & Policy": 10,
-        "General & Major Events": 6,
-        "Culture & Retail": 3,
-        "Wildcard & Cross-Disciplinary": 3,
-    }
-    counts = {k: 0 for k in quotas}
-    selected = []
+    # Interleave by region so every region has rich representation early
+    by_region = {"World": [], "USA": [], "India": [], "Tamil Nadu": []}
     for cl in clustered:
-        tr = cl["track"]
-        if counts.get(tr, 0) < quotas.get(tr, 4):
-            selected.append(cl)
-            counts[tr] = counts.get(tr, 0) + 1
+        by_region.setdefault(cl["region"], []).append(cl)
 
-    for idx, cl in enumerate(selected, start=1):
+    interleaved = []
+    max_len = max((len(v) for v in by_region.values()), default=0)
+    for i in range(max_len):
+        for reg in ("World", "USA", "India", "Tamil Nadu"):
+            if i < len(by_region[reg]):
+                interleaved.append(by_region[reg][i])
+
+    for idx, cl in enumerate(interleaved, start=1):
         cl["id"] = idx
-    return selected
+    return interleaved
 
 
 @st.cache_data(ttl=7200, show_spinner=False)
 def gather_horizon_clusters(horizon_code):
-    # horizon_code: "7d", "30d", or "1y"
     queries = [
         ("Semiconductors & Tech", "World", f"when:{horizon_code}+(semiconductor+OR+TSMC+OR+Intel+OR+ASML+OR+chip+fab)"),
         ("Semiconductors & Tech", "India", f"when:{horizon_code}+India+(semiconductor+OR+electronics+manufacturing+OR+OSAT+OR+MeitY)"),
@@ -317,7 +332,7 @@ def gather_horizon_clusters(horizon_code):
         results = list(executor.map(fetch_single_feed, horizon_sources))
 
     flat = [item for sublist in results for item in sublist]
-    clustered = cluster_articles(flat)[:28]
+    clustered = cluster_articles(flat)
     for idx, cl in enumerate(clustered, start=1):
         cl["id"] = idx
     return clustered
@@ -331,27 +346,40 @@ def get_gemini_client():
     return genai.Client(api_key=api_key)
 
 
-def synthesize_fast(client, prompt):
-    try:
-        res = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                thinking_config=types.ThinkingConfig(
-                    thinking_level=types.ThinkingLevel.MINIMAL
-                )
-            ),
+def synthesize_with_fallback(client, prompt):
+    errors = []
+    for model_name, think_level in MODEL_CHAIN:
+        cfg = (
+            types.GenerateContentConfig(
+                thinking_config=types.ThinkingConfig(thinking_level=think_level)
+            )
+            if think_level is not None
+            else types.GenerateContentConfig()
         )
-        if res.text:
-            return res.text
-    except Exception as exc:
-        st.error(f"Gemini generation failed: {exc}")
-        st.stop()
+        for attempt in range(2):
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=cfg,
+                )
+                if res.text:
+                    return res.text, model_name
+            except Exception as exc:
+                err_str = str(exc)
+                errors.append(f"{model_name} (try {attempt + 1}): {err_str[:120]}")
+                if ("503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str) and attempt == 0:
+                    time.sleep(1.0)
+                    continue
+                break
+    st.error("All fallback models failed:\n" + "\n".join(errors))
+    st.stop()
 
 
 def build_numbered_corpus(clusters):
+    slice_clusters = select_synthesis_slice(clusters, max_per_region=8, max_total=32)
     lines = []
-    for c in clusters:
+    for c in slice_clusters:
         badges = []
         if c["primary"]:
             badges.append("PRIMARY SOURCE")
@@ -406,9 +434,10 @@ st.divider()
 # --- VIEW 1: NARRATIVE BRIEF (WITH CITATIONS, MEMORY & FOLLOW-UP Q&A) ---
 if view == "✨ Narrative Brief":
     st.subheader(f"{timeframe} Synthesis")
-    st.caption("Clustered multi-source narrative with inline citations [1] & cross-day tracking.")
+    st.caption("Clustered multi-source narrative with inline citations [1], cross-day tracking & multi-model fallback.")
 
     brief_key = f"brief_{selected_code}"
+    model_key = f"brief_model_{selected_code}"
     if st.button(f"Generate {timeframe} Brief", type="primary", use_container_width=True):
         client = get_gemini_client()
         corpus = build_numbered_corpus(clusters)
@@ -448,14 +477,18 @@ if view == "✨ Narrative Brief":
         Numbered Event Clusters:
         {corpus}
         """
-        with st.spinner("Synthesizing with Gemini 3.5 Flash-Lite..."):
-            st.session_state[brief_key] = synthesize_fast(client, prompt)
+        with st.spinner("Synthesizing with multi-model fallback chain..."):
+            text_out, used_model = synthesize_with_fallback(client, prompt)
+            st.session_state[brief_key] = text_out
+            st.session_state[model_key] = used_model
 
     if brief_key in st.session_state:
+        if model_key in st.session_state:
+            st.caption(f"Generated via `{st.session_state[model_key]}`")
         st.markdown(st.session_state[brief_key])
 
         with st.expander("📚 Verifiable Source Index (Tap to verify citations)"):
-            for c in clusters:
+            for c in select_synthesis_slice(clusters, max_per_region=8, max_total=32):
                 outlets_str = ", ".join(c["outlets"])
                 st.markdown(f"**[{c['id']}]** [{c['title']}]({c['link']}) — *{outlets_str} ({c['region']})*")
 
@@ -480,7 +513,7 @@ if view == "✨ Narrative Brief":
             {corpus}
             """
             with st.spinner("Checking sources..."):
-                answer = synthesize_fast(client, qa_prompt)
+                answer, _ = synthesize_with_fallback(client, qa_prompt)
             st.info(answer)
     else:
         st.info(f"Tap **Generate {timeframe} Brief** above to synthesize clustered stories.")
@@ -503,15 +536,15 @@ elif view == "🔗 Cross-Sector Map":
         Corpus:
         {corpus}
         """
-        with st.spinner("Tracing causal links with Gemini 3.5 Flash-Lite..."):
-            st.session_state[map_key] = synthesize_fast(client, prompt)
+        with st.spinner("Tracing causal links across fallback models..."):
+            st.session_state[map_key], _ = synthesize_with_fallback(client, prompt)
 
     if map_key in st.session_state:
         st.markdown(st.session_state[map_key])
     else:
         st.info(f"Tap **Map {timeframe} Connections** to trace ripple effects across sectors.")
 
-# --- VIEW 3: REGIONAL & TRACK EXPLORER ---
+# --- VIEW 3: REGIONAL & TRACK EXPLORER (UNLIMITED BROWSE) ---
 elif view == "📰 Regional Feed":
     region_filter = st.pills(
         "Region",
@@ -538,7 +571,7 @@ elif view == "📰 Regional Feed":
         and (track_filter == "All" or c["track"] == track_filter)
     ]
 
-    st.caption(f"Showing {len(filtered)} clustered events ({timeframe})")
+    st.caption(f"Showing all {len(filtered)} clustered events ({timeframe}) — no artificial cap on browsing.")
     if not filtered:
         st.info(f"No {track_filter} clusters found for {region_filter} in {timeframe}. Switch Track to **All** to view all stories for {region_filter}.")
     for item in filtered:
