@@ -1,6 +1,10 @@
-streamlit
+streamlit>=1.45
 feedparser
 beautifulsoup4
 requests
 google-genai
 gTTS
+supabase
+pandas
+plotly
+scikit-learn
