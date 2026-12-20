@@ -1,9 +1,10 @@
+
 streamlit>=1.45.0
+requests
 feedparser
 beautifulsoup4
-requests
+pandas>=2.0
+plotly
 google-genai
 gTTS
-psycopg[binary]>=3.2.0
-pandas
-plotly
+psycopg[binary]
